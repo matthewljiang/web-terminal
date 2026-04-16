@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Web Terminal</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/xterm@5.3.0/css/xterm.min.css" />
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { height: 100%; background: #1e1e1e; display: flex; flex-direction: column; }
+    #titlebar {
+      background: #2d2d2d;
+      color: #ccc;
+      padding: 6px 14px;
+      font: 13px/1.4 monospace;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      border-bottom: 1px solid #444;
+    }
+    #status { width: 8px; height: 8px; border-radius: 50%; background: #4caf50; }
+    #status.disconnected { background: #f44336; }
+    #terminal-container {
+      flex: 1;
+      padding: 8px;
+      overflow: hidden;
+    }
+    .xterm { height: 100%; }
+    .xterm-viewport { border-radius: 4px; }
+  </style>
+</head>
+<body>
+  <div id="titlebar">
+    <div id="status"></div>
+    <span id="status-text">Connected</span>
+  </div>
+  <div id="terminal-container"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/xterm@5.3.0/lib/xterm.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xterm-addon-fit@0.8.0/lib/xterm-addon-fit.min.js"></script>
+  <script>
+    const term = new Terminal({
+      cursorBlink: true,
+      fontSize: 14,
+      fontFamily: '"Cascadia Code", "Fira Code", "Consolas", monospace',
+      theme: {
+        background: '#1e1e1e',
+        foreground: '#d4d4d4',
+        cursor: '#d4d4d4',
+        selectionBackground: '#264f78',
+        black:   '#1e1e1e', brightBlack:   '#808080',
+        red:     '#f44747', brightRed:     '#f44747',
+        green:   '#4ec9b0', brightGreen:   '#4ec9b0',
+        yellow:  '#dcdcaa', brightYellow:  '#dcdcaa',
+        blue:    '#569cd6', brightBlue:    '#569cd6',
+        magenta: '#c586c0', brightMagenta: '#c586c0',
+        cyan:    '#9cdcfe', brightCyan:    '#9cdcfe',
+        white:   '#d4d4d4', brightWhite:   '#ffffff',
+      },
+    });
+
+    const fitAddon = new FitAddon.FitAddon();
+    term.loadAddon(fitAddon);
+    term.open(document.getElementById('terminal-container'));
+    fitAddon.fit();
+
+    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    const ws = new WebSocket(`${proto}://${location.host}`);
+
+    const statusDot  = document.getElementById('status');
+    const statusText = document.getElementById('status-text');
+
+    function setStatus(connected) {
+      statusDot.className  = connected ? '' : 'disconnected';
+      statusText.textContent = connected ? 'Connected' : 'Disconnected';
+    }
+
+    ws.onopen  = () => setStatus(true);
+    ws.onclose = () => { setStatus(false); term.writeln('\r\n\x1b[31mConnection closed.\x1b[0m'); };
+    ws.onerror = () => { setStatus(false); term.writeln('\r\n\x1b[31mWebSocket error.\x1b[0m'); };
+
+    ws.onmessage = (event) => {
+      const msg = JSON.parse(event.data);
+      if (msg.type === 'output') term.write(msg.data);
+      if (msg.type === 'exit')   term.writeln('\r\n\x1b[33mShell exited.\x1b[0m');
+    };
+
+    term.onData((data) => {
+      if (ws.readyState === WebSocket.OPEN)
+        ws.send(JSON.stringify({ type: 'input', data }));
+    });
+
+    function sendResize() {
+      fitAddon.fit();
+      if (ws.readyState === WebSocket.OPEN)
+        ws.send(JSON.stringify({ type: 'resize', data: { cols: term.cols, rows: term.rows } }));
+    }
+
+    window.addEventListener('resize', sendResize);
+    ws.onopen = () => { setStatus(true); sendResize(); };
+  </script>
+</body>
+</html>
